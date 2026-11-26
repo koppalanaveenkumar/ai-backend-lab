@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+groq
+pydantic
+redis
+asyncpg
+httpx
+python-dotenv
+
+# embeddings
+fastembed
+numpy
