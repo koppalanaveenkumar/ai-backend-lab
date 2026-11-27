@@ -8,8 +8,8 @@ Revision notes for interviews. Examples come from my own code: [embeddings_demo.
 |---|--------|----------|--------|
 | 7 | What embeddings are | Text → 384 numbers. Close numbers mean similar **topic**. Compare with cosine similarity. | ✅ Done |
 | 8 | pgvector | Store vectors in Postgres; `ORDER BY embedding <=> query LIMIT k`; an HNSW index makes it fast | ✅ Done |
-| 9 | Reading PDFs + chunking | Split documents into pieces the right size to embed | ⬜ |
-| 10 | Hybrid search (OpenSearch) | Combine keyword search and meaning search | ⬜ |
+| 9 | Reading PDFs + chunking | Split documents into pieces the right size to embed, and keep the page number of each piece | ✅ Done |
+| 10 | Hybrid search (OpenSearch) | Combine keyword search and meaning search | ⏭️ Next |
 
 **Setup:** `fastembed` with `BAAI/bge-small-en-v1.5`. It runs locally on the CPU through ONNX Runtime, with no API key, no GPU and no PyTorch. Each text becomes **384 numbers**, and each text can be at most **512 tokens**.
 
@@ -339,7 +339,165 @@ Old and new vectors are on different "maps". Every document must be re-embedded,
 
 ## 9. Reading PDFs + chunking
 
-_To fill after lesson 9._
+Code: [chunk_demo.py](../chunk_demo.py) (read and chunk), [ingest_pdf.py](../ingest_pdf.py) (chunk, embed, save) and [search_docs.py](../search_docs.py) (search).
+
+### The big idea
+
+In lesson 8, each FAQ was one short sentence, so one text gave one vector. A real document is pages long, and **you can't embed a whole document as one vector**, for three reasons:
+
+1. **Length limit.** The model reads at most 512 tokens and silently drops the rest.
+2. **Meaning gets diluted.** A vector is roughly the *average* meaning of its text. One vector for a whole resume means "a resume" and matches nothing well.
+3. **Citations.** To answer "where did you find this?", you need the page the text came from.
+
+So the document is cut into **chunks**, and every chunk gets its own vector plus **metadata** saying where it came from.
+
+```
+ingest_pdf.py (once):  PDF ──read──▶ pages ──chunk──▶ chunks + (source, page, chunk_index) ──embed──▶ doc_chunks table
+search_docs.py:        question ──embed──▶ vector ──nearest chunks──▶ "0.50 [resume.pdf, page 2, chunk 3] ..."
+```
+
+### Step 1: read the PDF (pypdf)
+
+```python
+reader = PdfReader(path)
+for page_number, page in enumerate(reader.pages, start=1):   # start=1: people count pages from 1
+    text = page.extract_text() or ""                          # None for pages with no text layer
+    text = " ".join(text.split())                             # squash line breaks and extra spaces
+```
+
+What can go wrong with PDF text:
+
+| Problem | Why | Fix |
+|---------|-----|-----|
+| Empty text | The PDF is a **scanned image**: there are no letters, only pixels | OCR (Tesseract, AWS Textract) |
+| Mixed-up order | Two-column layouts and tables are read line by line across the columns | Layout-aware tools (pdfplumber, unstructured, Docling) |
+| Repeated junk | Headers, footers and page numbers on every page | Strip lines that repeat on every page |
+| Lost structure | `" ".join(text.split())` also removes the line breaks that marked headings and paragraphs | Clean less aggressively if you want to split by section |
+
+**Always print what you extracted before you embed it.** That's what `chunk_demo.py` is for. Bad text in means bad search out.
+
+### Step 2: chunk the text
+
+My chunker cuts by **character count**, with **overlap**, and never cuts a word in half:
+
+```python
+def chunk_text(text, chunk_size=800, overlap=150):
+    ...
+    end = start + chunk_size
+    last_space = text.rfind(" ", start, end)     # move back to the last space
+    ...
+    start = end - overlap                        # next chunk repeats the last `overlap` characters
+```
+
+```
+text:     [========== chunk 0 ==========]
+                              [== overlap ==][======= chunk 1 =======]
+```
+
+- **Overlap** keeps a sentence that falls on a boundary whole in at least one chunk. With `overlap=0`, a sentence cut in half lands in two chunks, and neither half has the full meaning.
+- `next_start if next_start > start else end` makes sure the loop **always moves forward**. Without it, a long word with no spaces could make it loop for ever.
+- **Characters are not tokens.** For English, 1 token ≈ 4 characters, so 800 characters ≈ 200 tokens. That's well under the 512-token limit. Production code often counts tokens directly.
+
+### Choosing a chunk size
+
+| Chunk size | Good | Bad |
+|------------|------|-----|
+| **Small** (100–300 chars) | Each vector has one clear topic, so precise matches and high scores | A chunk can lose its context ("He led it" — who? led what?). More rows to store and search. |
+| **Large** (1500+ chars) | Keeps context together | Meaning gets diluted, so low scores. RAG sends more irrelevant text to the LLM, which costs tokens. |
+
+Common starting point: **~500–1000 characters (or 200–500 tokens) with 10–20% overlap**. Then **tune it with an eval** on real questions, the same as `MIN_SIMILARITY`.
+
+### Chunking strategies (from simple to smart)
+
+| Strategy | How it works | When |
+|----------|--------------|------|
+| **Fixed size** (mine) | Every N characters or tokens, plus overlap | Simple baseline. Works on any text. |
+| **Recursive** | Split by paragraph first; if a piece is too big, by sentence; then by word | Good default for normal prose (LangChain's `RecursiveCharacterTextSplitter`) |
+| **By structure** | Split on headings, sections, Markdown `#`, HTML tags | Documents with clear sections: **resumes**, manuals, legal docs |
+| **Semantic** | Embed sentences and start a new chunk when the meaning changes | Long text with no structure. Slower and costlier. |
+
+### Metadata: the part that makes citations possible
+
+```sql
+CREATE TABLE IF NOT EXISTS doc_chunks (
+    id          SERIAL PRIMARY KEY,
+    source      TEXT NOT NULL,          -- file name
+    page        INT NOT NULL,           -- page number
+    chunk_index INT NOT NULL,           -- position within the page
+    content     TEXT NOT NULL,
+    embedding   VECTOR(384) NOT NULL,
+    UNIQUE(source, page, chunk_index)
+);
+```
+
+- `source` + `page` let the answer say **"resume.pdf, page 2"**. In lesson 11 (RAG), the LLM cites these.
+- Later, the same columns are used for **filters**: search only one document, one owner, one date range (lessons 12 and 14).
+- `UNIQUE(source, page, chunk_index)` makes the loader safe to re-run without duplicates.
+
+### My real result
+
+```
+Ask about your document: What is his education?
+  0.50  [resume.pdf, page 2, chunk 3]
+  signing and leading AI-enabled backend products ... EDUCATION Rayalaseema University | Associate of Arts ...
+```
+
+- ✅ The **right chunk** was found, with its page number.
+- ⚠️ The score of **0.50** only just passed `MIN_SIMILARITY = 0.5`, for two reasons:
+  - The chunk is mostly about the **previous section**, and education is only a small part of it, so the meaning is diluted.
+  - A question ("What is his education?") is worded differently from a resume line ("EDUCATION Rayalaseema University | ...").
+- **Lesson:** fixed-size chunks cut across sections. A resume has clear headings, so **splitting by section** would give an "education" chunk that is only about education.
+
+### Gotchas
+
+- **`ON CONFLICT DO NOTHING` keeps stale chunks.** Change the chunk size, re-run, and the new chunk 3 has the same key as the old chunk 3, so the old text stays and the new text is silently dropped. Delete first: `DELETE FROM doc_chunks WHERE source = 'resume.pdf';`. (Production: re-ingest a whole document inside one transaction, delete then insert.)
+- **Chunks never cross pages.** I chunk each page on its own, so a section that starts on page 1 and ends on page 2 is split in two. That's the price of exact page numbers.
+- `source` stores the path **exactly as typed**. `resume.pdf` and `./resume.pdf` become two different documents.
+- `to_pg_vector` is now copied into **four** files. Move it into one shared module.
+- PDFs like resumes contain **personal data**. Keep them out of git (`*.pdf` is in `.gitignore`).
+
+### Telugu recap: తెలుగులో సారాంశం
+
+- పెద్ద document ని **ఒకే vector** గా embed చేయలేం: 512 tokens limit ఉంది, అర్థం కలిసిపోతుంది, page number కూడా తెలియదు.
+- అందుకే document ని **chunks** గా కోసి, ప్రతి chunk కి ఒక vector ఇస్తాం.
+- ప్రతి chunk తో **source, page, chunk_index** save చేస్తాం. దీని వల్ల జవాబు ఎక్కడ నుండి వచ్చిందో చెప్పగలం (citation).
+- **Overlap** = ఒక sentence రెండు chunks మధ్య కోసుకుపోకుండా కాపాడుతుంది.
+- చిన్న chunks = ఖచ్చితమైన match, కానీ context పోతుంది. పెద్ద chunks = context ఉంటుంది, కానీ అర్థం కలిసిపోతుంది.
+- Resume లాంటి documents ని **sections (headings) ప్రకారం** కోస్తే బాగుంటుంది.
+
+### Interview questions with short answers
+
+**Why do we chunk documents before embedding?**
+Embedding models have an input limit (512 tokens here), one vector for a long text dilutes its meaning, and small chunks let you cite the exact page and send only relevant text to the LLM.
+
+**How do you choose a chunk size?**
+Start around 200–500 tokens with 10–20% overlap, then tune with an eval on real questions. Smaller is more precise but loses context; larger keeps context but dilutes meaning and costs more tokens in RAG.
+
+**What is chunk overlap for?**
+So text on a chunk boundary appears whole in at least one chunk. Too little and boundary sentences are cut in half; too much and you store and retrieve near-duplicates.
+
+**What chunking strategies do you know?**
+Fixed-size, recursive (paragraph → sentence → word), structure-based (headings, sections) and semantic (split where the meaning changes). Use structure when the document has it.
+
+**What metadata do you store with each chunk, and why?**
+Source document, page, position, and usually owner, date and doc type. It powers citations, filters, permission checks and clean re-ingestion.
+
+**A PDF returns empty text. Why?**
+It's probably a scanned image with no text layer. You need OCR.
+
+**How do you update a document that changed?**
+Delete all of its old chunks and insert the new ones in one transaction. Re-inserting with `ON CONFLICT DO NOTHING` would keep stale text.
+
+**Characters or tokens for chunk size?**
+Tokens are what the model actually limits, so they're more exact. Characters are simpler and fine when you stay well under the limit (800 chars ≈ 200 tokens).
+
+### Experiments to try
+
+1. Set `chunk_size=400, overlap=80`, delete the old rows, re-ingest, and ask "What is his education?" again. Does the score go up?
+2. Set `chunk_size=100`. Ask "Where does he work now?" Do the chunks still make sense on their own?
+3. Split by resume headings instead: cut the text before words like `EXPERIENCE`, `SKILLS`, `EDUCATION`. Compare the scores.
+4. Try `model.query_embed([q])` for the question and `model.passage_embed(chunks)` for the chunks. Does the ranking change?
+5. Set `TOP_K = 5` (the Phase 2 checkpoint asks for the 5 best chunks).
 
 ## 10. Hybrid search
 

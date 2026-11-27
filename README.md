@@ -3,7 +3,7 @@
 A FastAPI app and a few scripts I build while learning AI engineering, one lesson at a time.
 See [ROADMAP.md](ROADMAP.md) for the full plan and progress, and [notes/](notes/) for lesson notes.
 
-**Stack:** Python · FastAPI · Groq · Pydantic · Redis · PostgreSQL + pgvector · fastembed
+**Stack:** Python · FastAPI · Groq · Pydantic · Redis · PostgreSQL + pgvector · fastembed · pypdf
 
 ## Setup
 
@@ -55,6 +55,11 @@ curl.exe -X POST http://localhost:8000/chat -H "Content-Type: application/json" 
 | `semantic_search.py` | 7 | In-memory semantic search over an FAQ list, compared with keyword search. | `python semantic_search.py` |
 | `pg_load.py` | 8 | Embeds the FAQ list and saves it to a pgvector `faq` table. | `python pg_load.py` |
 | `pg_search.py` | 8 | Asks questions and finds the closest FAQs with a pgvector similarity query. Run `pg_load.py` first. | `python pg_search.py` |
+| `chunk_demo.py` | 9 | Reads a PDF page by page and shows how each page is cut into chunks. `ingest_pdf.py` also imports its functions. | `python chunk_demo.py` |
+| `ingest_pdf.py` | 9 | Reads a PDF, chunks it, embeds each chunk and saves it to the `doc_chunks` table with its file name, page and chunk number. | `python ingest_pdf.py my.pdf` |
+| `search_docs.py` | 9 | Asks questions about the ingested PDF and prints the best chunks with their page numbers. Run `ingest_pdf.py` first. | `python search_docs.py` |
+
+Re-running `ingest_pdf.py` on the same file keeps the old chunks (`ON CONFLICT DO NOTHING`). After you change the chunk settings, delete the old rows first: `DELETE FROM doc_chunks WHERE source = 'my.pdf';`
 
 Embeddings use fastembed's default model, `BAAI/bge-small-en-v1.5` (384 numbers per text). It downloads on first run.
 
@@ -68,5 +73,5 @@ Settings are constants at the top of each file:
 
 ## Progress
 
-8 of 26 lessons done. Phase 1 (LLM APIs) is complete; Phase 2 (embeddings and search) is in progress.
-Next: lesson 9, reading PDFs and chunking text.
+9 of 26 lessons done. Phase 1 (LLM APIs) is complete; Phase 2 (embeddings and search) is in progress.
+Next: lesson 10, hybrid search in OpenSearch (keyword + meaning).

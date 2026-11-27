@@ -1,6 +1,9 @@
 # Secrets
 .env
 
+# Personal documents used for testing (contain private details)
+*.pdf
+
 # Python
 .venv/
 __pycache__/

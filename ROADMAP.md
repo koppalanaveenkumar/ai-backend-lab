@@ -3,9 +3,9 @@
 **Goal:** go from backend engineer to AI engineer, with two portfolio projects and interview prep.
 **Stack so far:** Python · FastAPI · Groq (`openai/gpt-oss-20b`) · Pydantic
 
-**Progress:** 8 / 26 lessons done · Phase 2 of 6
+**Progress:** 9 / 26 lessons done · Phase 2 of 6
 
-`▓▓▓▓▓▓▓▓░░░░░░░░░░░░░░░░░░` 31%
+`▓▓▓▓▓▓▓▓▓░░░░░░░░░░░░░░░░░` 35%
 
 **Status key:** ✅ Done · 🟡 In progress · ⏭️ Next · ⬜ Not started
 
@@ -36,8 +36,8 @@
 |----|--------|----------------|--------|
 | 7  | What embeddings are: text → numbers that capture meaning | Compare similarity scores for a few sentences | ✅ Done |
 | 8  | pgvector: store and search embeddings in PostgreSQL | `documents` table + top-k similarity query | ✅ Done |
-| 9  | Reading PDFs and chunking text | PDF → chunks with page numbers kept | ⏭️ Next |
-| 10 | Hybrid search in OpenSearch (keyword + meaning) | One search that mixes BM25 and vector scores | ⬜ |
+| 9  | Reading PDFs and chunking text | PDF → chunks with page numbers kept | ✅ Done |
+| 10 | Hybrid search in OpenSearch (keyword + meaning) | One search that mixes BM25 and vector scores | ⏭️ Next |
 
 **Checkpoint:** upload a PDF, ask a question, get back the 5 best chunks with page numbers.
 
