@@ -3,14 +3,14 @@
 A FastAPI app and a few scripts I build while learning AI engineering, one lesson at a time.
 See [ROADMAP.md](ROADMAP.md) for the full plan and progress, and [notes/](notes/) for lesson notes.
 
-**Stack:** Python · FastAPI · Groq · Pydantic · Redis · PostgreSQL + pgvector · fastembed · pypdf
+**Stack:** Python · FastAPI · Groq · Pydantic · Redis · PostgreSQL + pgvector · OpenSearch · fastembed · pypdf
 
 ## Setup
 
 You need Python 3.12, Docker and a [Groq API key](https://console.groq.com/keys).
 
 ```powershell
-# 1. Start Redis and PostgreSQL (with pgvector)
+# 1. Start Redis, PostgreSQL (with pgvector) and OpenSearch (http://localhost:9200, security off: dev only)
 docker compose up -d
 
 # 2. Create a virtual environment and install packages
@@ -58,8 +58,12 @@ curl.exe -X POST http://localhost:8000/chat -H "Content-Type: application/json" 
 | `chunk_demo.py` | 9 | Reads a PDF page by page and shows how each page is cut into chunks. `ingest_pdf.py` also imports its functions. | `python chunk_demo.py` |
 | `ingest_pdf.py` | 9 | Reads a PDF, chunks it, embeds each chunk and saves it to the `doc_chunks` table with its file name, page and chunk number. | `python ingest_pdf.py my.pdf` |
 | `search_docs.py` | 9 | Asks questions about the ingested PDF and prints the best chunks with their page numbers. Run `ingest_pdf.py` first. | `python search_docs.py` |
+| `os_ingest.py` | 10 | Creates the OpenSearch `doc_chunks` index (text field for BM25 + vector field) and the `hybrid-pipeline` (min-max, 0.3 keyword / 0.7 semantic), then chunks, embeds and stores a PDF. | `python os_ingest.py my.pdf` |
+| `os_search.py` | 10 | Asks questions and prints keyword, semantic and hybrid results side by side. Run `os_ingest.py` first. | `python os_search.py` |
 
 Re-running `ingest_pdf.py` on the same file keeps the old chunks (`ON CONFLICT DO NOTHING`). After you change the chunk settings, delete the old rows first: `DELETE FROM doc_chunks WHERE source = 'my.pdf';`
+
+`os_ingest.py` deletes and recreates the whole OpenSearch index on every run, so it holds one PDF at a time.
 
 Embeddings use fastembed's default model, `BAAI/bge-small-en-v1.5` (384 numbers per text). It downloads on first run.
 
@@ -73,5 +77,5 @@ Settings are constants at the top of each file:
 
 ## Progress
 
-9 of 26 lessons done. Phase 1 (LLM APIs) is complete; Phase 2 (embeddings and search) is in progress.
-Next: lesson 10, hybrid search in OpenSearch (keyword + meaning).
+10 of 26 lessons done. Phase 1 (LLM APIs) and Phase 2 (embeddings and search) are complete.
+Next: lesson 11, first RAG: search documents → answer with citations (`POST /ask`).

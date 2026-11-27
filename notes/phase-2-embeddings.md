@@ -9,7 +9,7 @@ Revision notes for interviews. Examples come from my own code: [embeddings_demo.
 | 7 | What embeddings are | Text → 384 numbers. Close numbers mean similar **topic**. Compare with cosine similarity. | ✅ Done |
 | 8 | pgvector | Store vectors in Postgres; `ORDER BY embedding <=> query LIMIT k`; an HNSW index makes it fast | ✅ Done |
 | 9 | Reading PDFs + chunking | Split documents into pieces the right size to embed, and keep the page number of each piece | ✅ Done |
-| 10 | Hybrid search (OpenSearch) | Combine keyword search and meaning search | ⏭️ Next |
+| 10 | Hybrid search (OpenSearch) | Run BM25 and vector search together, normalise both scores to 0–1, then mix them with weights | ✅ Done |
 
 **Setup:** `fastembed` with `BAAI/bge-small-en-v1.5`. It runs locally on the CPU through ONNX Runtime, with no API key, no GPU and no PyTorch. Each text becomes **384 numbers**, and each text can be at most **512 tokens**.
 
@@ -499,6 +499,201 @@ Tokens are what the model actually limits, so they're more exact. Characters are
 4. Try `model.query_embed([q])` for the question and `model.passage_embed(chunks)` for the chunks. Does the ranking change?
 5. Set `TOP_K = 5` (the Phase 2 checkpoint asks for the 5 best chunks).
 
-## 10. Hybrid search
+## 10. Hybrid search (OpenSearch)
 
-_To fill after lesson 10._
+Code: [os_ingest.py](../os_ingest.py) (create the index and pipeline, then chunk, embed and store) and [os_search.py](../os_search.py) (keyword vs semantic vs hybrid, side by side).
+
+### The big idea
+
+Lesson 7 showed that each search is good where the other is weak:
+
+- **Keyword search (BM25)** finds exact words: names, IDs, tech terms like `FastAPI`. It finds **nothing** when the question uses different words.
+- **Semantic search (vectors)** finds meaning ("where does he work" → the experience section), but it's weak on exact terms.
+
+**Hybrid search runs both and merges the results.** OpenSearch can do both in one engine: a `text` field for BM25 and a `knn_vector` field for vectors, in the same document.
+
+```
+os_ingest.py:  PDF ──chunk──▶ chunks ──embed──▶ { content (text), embedding (knn_vector), source, page } ──▶ doc_chunks index
+os_search.py:  question ─┬─▶ match on content   (BM25)    ─┐
+                         └─▶ knn on embedding   (vectors) ─┴─▶ hybrid-pipeline: normalise + 0.3/0.7 mix ──▶ top 3
+```
+
+### Setup (docker-compose)
+
+```yaml
+opensearch:
+  image: opensearchproject/opensearch:3
+  environment:
+    - discovery.type=single-node          # one node, no cluster
+    - DISABLE_SECURITY_PLUGIN=true        # plain http, no password: dev only!
+    - DISABLE_INSTALL_DEMO_CONFIG=true
+    - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"   # cap memory; Java uses a lot by default
+  ports:
+    - "9200:9200"
+```
+
+OpenSearch is used over plain **HTTP + JSON**. I used `httpx`, not a client library, so every request is visible.
+
+### Step 1: the index mapping (like `CREATE TABLE`)
+
+```python
+http.put(f"/{INDEX}", json={
+    "settings": {"index.knn": True},               # turn on vector search for this index
+    "mappings": {"properties": {
+        "source":      {"type": "keyword"},        # exact value, for filters (not analysed)
+        "page":        {"type": "integer"},
+        "chunk_index": {"type": "integer"},
+        "content":     {"type": "text"},           # analysed into words → BM25
+        "embedding": {
+            "type": "knn_vector",
+            "dimension": 384,                       # must match the model, like VECTOR(384)
+            "method": {"name": "hnsw", "space_type": "cosinesimil", "engine": "lucene"},
+        },
+    }},
+})
+```
+
+| Field type | What OpenSearch does with it | Used for |
+|------------|------------------------------|----------|
+| `text` | Splits into lowercase words and builds an **inverted index** (word → list of docs) | BM25 keyword search |
+| `keyword` | Stores the whole value as-is | Exact filters, e.g. `source = "resume.pdf"` |
+| `knn_vector` | Builds an **HNSW graph** (same idea as lesson 8) | Nearest-neighbour search |
+
+### Step 2: the search pipeline (how the two scores are merged)
+
+```python
+http.put(f"/_search/pipeline/{PIPELINE}", json={
+    "phase_results_processors": [{
+        "normalization-processor": {
+            "normalization": {"technique": "min_max"},
+            "combination": {"technique": "arithmetic_mean",
+                            "parameters": {"weights": [0.3, 0.7]}},   # [keyword, semantic]
+        }
+    }],
+})
+```
+
+**Why normalise?** The two scores are on different scales:
+
+| Search | My real scores | Range |
+|--------|----------------|-------|
+| BM25 | 0.932, 0.438 | 0 to no upper limit. It depends on how rare the word is and how long the chunk is. |
+| Vector (lucene cosinesimil) | 0.72 – 0.84 | 0 to 1 |
+
+Adding them as they are lets whichever has bigger numbers win. **Min-max** maps each list onto 0–1 first:
+
+```
+normalised = (score − min) / (max − min)       → the best hit in each list becomes 1.0
+hybrid     = 0.3 × keyword_norm + 0.7 × semantic_norm
+```
+
+A chunk that one search didn't find gets **0** from that search.
+
+### Step 3: the hybrid query
+
+```python
+body = {"size": TOP_K, "_source": {"excludes": ["embedding"]},     # don't send back 384 numbers
+        "query": {"hybrid": {"queries": [
+            {"match": {"content": q}},                              # 1st → weight 0.3
+            {"knn": {"embedding": {"vector": vec, "k": 10}}},       # 2nd → weight 0.7
+        ]}}}
+http.post(f"/{INDEX}/_search", params={"search_pipeline": PIPELINE}, json=body)
+```
+
+- The weights are matched to the queries **by position**. Swap the order of the queries and you've swapped the weights.
+- Without `?search_pipeline=...`, a `hybrid` query has no normaliser to merge the scores, so you don't get the mixed ranking.
+
+### My real results
+
+```
+Q: Where does he work now?
+  KEYWORD (BM25)      (nothing)
+  SEMANTIC (vectors)  0.773 [page 1, chunk 2]  PROFESSIONAL EXPERIENCE ...
+  HYBRID (both)       0.700 [page 1, chunk 2]  PROFESSIONAL EXPERIENCE ...
+
+Q: What is his education?
+  KEYWORD (BM25)      0.932 [page 2, chunk 2]   (the only chunk with the word "education")
+  SEMANTIC (vectors)  0.738 [page 2, chunk 2]
+  HYBRID (both)       1.000 [page 2, chunk 2]
+
+Q: FastAPI
+  KEYWORD (BM25)      0.438 [page 1, chunk 0], 0.438 [page 1, chunk 2], 0.423 [page 1, chunk 1]
+  SEMANTIC (vectors)  0.837 [page 1, chunk 2], 0.798 [page 1, chunk 4], ...
+  HYBRID (both)       1.000 [page 1, chunk 2]
+```
+
+What each result teaches:
+
+| Result | Lesson |
+|--------|--------|
+| "Where does he work now?": keyword finds **nothing**, hybrid still answers | The question shares no words with the resume ("work" ≠ "EXPERIENCE"). The vector side rescues it. **This is the reason hybrid search exists.** |
+| Its hybrid score is exactly **0.700** | 0.3 × 0 (keyword found nothing) + 0.7 × 1.0 (top semantic hit) = 0.700. You can check the maths by hand. |
+| "education": both agree, so **1.000** | Top in both lists → 0.3 × 1 + 0.7 × 1 = 1.0. When both searches agree, you can trust the result more. |
+| BM25 "education" = **0.932**, but "FastAPI" only **0.438** | BM25 rewards **rare** words (IDF). "education" is in one chunk, so it's a strong signal. "FastAPI" is in many chunks, so each match is weak and the scores are almost tied. |
+| Semantic scores are close together (0.738, 0.722, 0.720), but hybrid spreads them out (1.0 vs 0.33 vs 0.29) | Min-max **stretches** small differences. After normalisation, the top hit is *always* 1.0, even when every result is poor. |
+
+### Gotchas
+
+- **Hybrid scores are relative, not absolute.** The best hit is always 1.0, so you can't use a cut-off like lesson 8's `MIN_SIMILARITY = 0.6` on them. For "no good answer", check the raw vector score, or use a reranker (lesson 12).
+- **An OpenSearch vector score is not the cosine.** For `cosinesimil`, score = (1 + cosine) / 2. My 0.738 means cosine ≈ 0.48, close to lesson 9's 0.50 from pgvector for the same question. Same model, same answer, different scale.
+- **`os_ingest.py` deletes the whole index on every run.** Ingesting a second PDF wipes the first one. Production: create the index only if it's missing, then delete that document's old chunks before re-inserting them (the same rule as lesson 9).
+- **`_refresh`.** New documents only become searchable after a refresh (about once a second by default). Without the refresh, `_count` straight after indexing can show 0.
+- **One `PUT` per chunk** is fine for 8 chunks. For thousands, use the `_bulk` API.
+- `k` in the knn query is how many neighbours to fetch. `size` is how many results to return. In the hybrid query, `k: 10` gives the normaliser more candidates than the 3 results shown.
+- `DISABLE_SECURITY_PLUGIN=true` means anyone who can reach port 9200 can read and delete everything. Use it only on your own laptop.
+- `_source: {"excludes": ["embedding"]}` keeps responses small. Otherwise every hit returns 384 floats.
+
+### pgvector (lesson 8) vs OpenSearch
+
+| | pgvector | OpenSearch |
+|--|----------|------------|
+| Vector search | ✅ HNSW / IVFFlat | ✅ HNSW (lucene or faiss engine) |
+| Keyword search | Postgres full-text (`tsvector`), which is basic | ✅ BM25, analysers, synonyms, typo tolerance: what it's built for |
+| Hybrid in one query | You write the SQL and score mixing yourself | ✅ `hybrid` query + search pipeline |
+| Joins, transactions, permissions | ✅ Plain SQL | ❌ No joins. Filters only. |
+| Extra system to run | ❌ No | ✅ Yes, and it's memory hungry |
+
+**Interview answer:** if you already run Postgres and keyword search is a "nice to have", use pgvector. Use OpenSearch or Elasticsearch when keyword quality matters (logs, product search, legal text) or you're already running it.
+
+### Telugu recap: తెలుగులో సారాంశం
+
+- **Keyword search (BM25)** = exact words ని వెతుకుతుంది. Words మారితే ("work" vs "EXPERIENCE") ఏమీ దొరకదు.
+- **Semantic search** = అర్థాన్ని వెతుకుతుంది, కానీ exact names, IDs లో weak.
+- **Hybrid** = రెండూ run చేసి, scores ని కలుపుతుంది. ఒకటి fail అయినా రెండోది కాపాడుతుంది.
+- రెండు scores వేరు వేరు scales లో ఉంటాయి. అందుకే ముందు **min-max** తో 0–1 కి మారుస్తాం, తర్వాత **0.3 / 0.7 weights** తో కలుపుతాం.
+- Hybrid score **relative** మాత్రమే. Top result ఎప్పుడూ 1.0 వస్తుంది, కాబట్టి దానితో threshold పెట్టలేం.
+- BM25 **అరుదైన words** కి ఎక్కువ score ఇస్తుంది (IDF).
+
+### Interview questions with short answers
+
+**What is BM25?**
+A keyword-ranking formula. A chunk scores higher when it contains the query words often (term frequency), when those words are rare across all chunks (IDF), and when the chunk is short. It's the default ranking in OpenSearch and Elasticsearch.
+
+**What is an inverted index?**
+A map from each word to the list of documents that contain it, like the index at the back of a book. It's what makes keyword search fast.
+
+**Why hybrid search instead of only vectors?**
+Vectors miss exact terms (IDs, names, error codes, product numbers), and keywords miss synonyms and rephrasing. Hybrid covers both, and it usually beats either one alone on real evals.
+
+**Why do you need to normalise before combining?**
+BM25 has no upper limit and vector scores sit in 0–1, so the raw numbers aren't comparable. Min-max (or z-score) puts both on the same scale before weighting.
+
+**What is Reciprocal Rank Fusion (RRF)?**
+Another way to merge: use each result's **rank**, not its score. score = Σ 1 / (k + rank), with k ≈ 60. It needs no normalisation and no weight tuning, so it's a strong, simple default. OpenSearch supports it with a `score-ranker-processor`.
+
+**How do you choose the weights (0.3 / 0.7)?**
+Not by guessing: run an eval with real questions (lesson 16) and pick the mix with the best accuracy. Keyword-heavy data (codes, IDs) needs more keyword weight.
+
+**Can you put a relevance threshold on hybrid scores?**
+Not safely. Min-max makes the top hit 1.0 even when nothing is relevant. Use the raw vector score, a reranker's score, or let the LLM say "I don't know".
+
+**`text` vs `keyword` field?**
+`text` is split into words for full-text search. `keyword` is stored whole for exact matches, filters, sorting and aggregations.
+
+### Experiments to try
+
+1. Swap the weights to `[0.7, 0.3]` (re-run `os_ingest.py` to update the pipeline) and ask "Where does he work now?" again. Predict the hybrid score first (answer: 0.300).
+2. Search an exact term that appears in only one chunk, like a company name or a certificate. Compare how far ahead BM25's top hit is with the gap between the semantic scores.
+3. Change `"technique": "min_max"` to `"z_score"` and see whether the hybrid order changes.
+4. Ingest a second PDF and check whether the resume chunks are still there (`_count`). Then change `os_ingest.py` to create the index only if `GET /doc_chunks` returns 404.
+5. Set `TOP_K = 5` to meet the Phase 2 checkpoint (the 5 best chunks with page numbers).
