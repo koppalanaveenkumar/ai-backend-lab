@@ -9,6 +9,8 @@ sentences = [
     "My app keeps crashing",
     "The application closes suddenly",
     "What's the weather in Hyderabad?",
+    "dog bites man",
+    "man bites dog",
 ]
 
 vectors = list(model.embed(sentences))

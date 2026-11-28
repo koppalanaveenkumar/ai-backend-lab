@@ -171,6 +171,80 @@ The model reads at most 512 tokens and cuts off the rest. Long documents must be
 3. `"నా డబ్బు కట్ అయింది"` ↔ `"Money was deducted from my account"`. Expect it to be low (English-only model).
 4. In `semantic_search.py`, switch to `query_embed` and `passage_embed` and see whether the ranking changes.
 
+### Recap: embeddings in 11 points
+
+A second pass over lessons 7–9, with the scores I measured myself.
+
+**1. What is an embedding?**
+A list of numbers that represents the meaning of a text. My model uses **384 numbers**.
+
+**2. How does the model learn meaning?**
+
+- **Training** (done once, by the people who made the model): it was shown millions of sentence pairs. Similar ones were pulled closer together and unrelated ones were pushed apart, like arranging friends at a party.
+- **Using it** (what I do): `model.embed()` only applies what the model already learned. It doesn't learn anything new from my data.
+
+**3. What are the 384 numbers?**
+Hidden features the model invented for itself. People can't read them. I never look at the numbers one by one. I only **compare** embeddings.
+
+**4. Cosine similarity = the direction of two arrows**
+
+- Same direction → **1.0** (same meaning)
+- Right angle → **0** (unrelated)
+- It measures **direction, not length**, so a short text and a long text on the same topic can still match.
+
+> In practice, unrelated texts score about **0.3–0.5** with this model, not 0 (see point 5).
+
+**5. Each model has its own "normal range" of scores**
+
+| With my model | Score |
+|---------------|-------|
+| Unrelated | ≈ 0.3 – 0.5 |
+| Related | ≈ 0.6 – 0.7 |
+| Very similar | ≈ 0.75+ |
+
+- 0.5 does **not** mean "50% similar".
+- Test thresholds again for every model and every dataset.
+
+**6. The size limit (about 512 tokens)**
+The model silently cuts off any text after the limit. I proved it: a sentence placed after a long block of junk scored **0.42**, because the model never saw it. **Keep chunks within the limit.**
+
+**7. One topic per chunk**
+Mixed text gets diluted. I call this the **smoothie problem**: a sentence plus some unrelated junk scored **0.72** against the sentence on its own, when the score should have been high.
+
+**8. What embeddings are bad at (measured)**
+
+| Weakness | Pair | My score |
+|----------|------|----------|
+| Word order | "dog bites man" ↔ "man bites dog" | **0.98** |
+| Negation | "want a refund" ↔ "don't want a refund" | **0.91** |
+| Numbers | "5 days" ↔ "50 days" | **0.88** |
+| Exact names / IDs | Respo vs Anukta | **0.54** vs **0.50** (can barely tell them apart) |
+
+→ **Fix:** use hybrid search (lesson 10) so exact words still count, and let the chat model read the actual text (RAG, lesson 11).
+
+**9. Choosing a model**
+
+| Choice | Options |
+|--------|---------|
+| Dimensions | 384 (fast, small) vs 1024+ (more accurate, bigger) |
+| Language | English-only vs multilingual |
+| Max length | 512 tokens vs 8,000+ tokens |
+| Where it runs | Local (free, private) vs API (paid) |
+
+Compare models on the **MTEB leaderboard**, then test the best few on my own data.
+
+**10. Storage maths**
+
+```
+384 numbers × 4 bytes (float32) = 1,536 bytes ≈ 1.5 KB per chunk
+1M chunks ≈ 1.5 GB · 2M chunks ≈ 3 GB
+```
+
+On top of that come the index overhead (HNSW graph) and the chunk text itself.
+
+**11. Changing models = re-embedding everything**
+Each model has its own "map", so vectors from two models can't be compared. Store the **model name** with every chunk, so I know which rows to re-embed after an upgrade.
+
 ---
 
 ## 8. pgvector: store and search embeddings in PostgreSQL
@@ -336,6 +410,117 @@ Old and new vectors are on different "maps". Every document must be re-embedded,
 1. Add `CREATE INDEX ON faq USING hnsw (embedding vector_cosine_ops);` and run `EXPLAIN` on your search query. With 9 rows, Postgres will probably still choose a sequential scan, because the table is too small for an index to help.
 2. Set `MIN_SIMILARITY` to 0.8 and then 0.4. Which questions now get "No relevant answer" or wrong answers?
 3. Ask `"cashback kab milega"` (Hinglish). Does it pass 0.6? (Lesson 7 says probably not.)
+
+### Deep dive: vector databases and HNSW
+
+Code: [hnsw_benchmark.py](../hnsw_benchmark.py). It inserts 50,000 random 384-number vectors, times exact search against HNSW, and measures recall at different `ef_search` values.
+
+**1. Exact search (brute force)**
+
+- Compares the question with **every** vector.
+- ✅ 100% accurate · ❌ slow at scale.
+- My test: **59 ms for 50K vectors**. That's roughly **6 seconds for 5 million**, because the time grows in a straight line with the row count.
+
+**2. Approximate search (ANN)**
+
+- Checks only a smart subset of the vectors.
+- Almost as accurate, and much faster. My test: **3.6 ms, 16× faster**.
+- It trades a small loss of accuracy for a big gain in speed.
+
+**3. Recall**
+
+- Recall is the fraction of the **true** top results that the fast search found.
+- Example: it found 9 of the true top 10, so recall = 90%.
+- Real systems aim for **95–99%**.
+
+**4. HNSW = highways, main roads, local lanes 🛣️**
+
+```
+Layer 2:   •───────────────────•                 few points, long jumps (highways)
+Layer 1:   •──────•─────•──────•────•            more points (main roads)
+Layer 0:   •─•─•─•─•─•─•─•─•─•─•─•─•─•─•         every point, short links (local lanes)
+```
+
+- The vectors are arranged in layers.
+- Search: start at the top → jump closer → drop down a layer → repeat → find the nearest neighbours.
+
+**5. The 3 HNSW settings**
+
+| Setting | When | Meaning | Default |
+|---------|------|---------|---------|
+| `m` | build | roads per point | 16 |
+| `ef_construction` | build | how carefully the roads are built | 64 |
+| `ef_search` | every search | candidates explored | 40 |
+
+→ Higher values = more accurate, but slower and more memory.
+
+**6. `ef_search` (the one I tune most)**
+
+```sql
+SET hnsw.ef_search = 100;
+```
+
+| `ef_search` | Recall | Time |
+|-------------|--------|------|
+| 10 | 10% | 3.6 ms |
+| 100 | 50% | 8.4 ms |
+
+**7. IVFFlat (the other index type)**
+
+- Splits the vectors into groups, like sections in a library.
+- Builds faster and uses less memory, but needs the data loaded **first**.
+- Default choice: **HNSW**.
+
+**8. The operator must match the index ⚠️**
+
+| Operator | Meaning | Index class |
+|----------|---------|-------------|
+| `<=>` | cosine | `vector_cosine_ops` |
+| `<->` | straight-line (L2) | `vector_l2_ops` |
+| `<#>` | inner product | `vector_ip_ops` |
+
+If they don't match, Postgres **silently ignores the index** and runs the slow exact search, with **no error**.
+
+**9. Check that the index is used**
+
+```sql
+EXPLAIN SELECT ... ORDER BY embedding <=> ... LIMIT 10;
+```
+
+Look for `Index Scan using ...`. `Seq Scan` means the index isn't being used.
+
+**10. The filter + vector search problem**
+
+- HNSW first picks about `ef_search` candidates from **all** the data, then the `WHERE` filter removes some of them.
+- So you can get **fewer results than `LIMIT`**.
+- Fixes: raise `ef_search` · iterative scan (`SET hnsw.iterative_scan = relaxed_order;`, pgvector 0.8+) · separate tables or partitions per tenant.
+
+**11. Benchmark with realistic data**
+
+- Random vectors are the **worst case**: there are no neighbourhoods, and everything is about equally far apart. That's why my recall was so low.
+- Real text embeddings form clusters, so recall is much better.
+- **Always test with data like your real data.**
+
+**12. Which database?**
+
+| Use | When |
+|-----|------|
+| pgvector | You already use PostgreSQL, have up to a few million vectors, and need SQL joins and filters |
+| OpenSearch | Hybrid search (BM25 + vectors), large scale |
+| Dedicated vector DBs (Pinecone, Qdrant, Weaviate, Milvus) | Very large scale, or you want a managed service |
+
+**Interview tip:** start simple with pgvector, and move only when you hit real limits.
+
+**Bug I hit: `DiskFullError` while building the index**
+
+```
+could not resize shared memory segment ... to 533761440 bytes: No space left on device
+```
+
+- The disk wasn't full. pgvector builds HNSW **in parallel**, and the workers share the graph in `/dev/shm`. It needed about 509 MB (`maintenance_work_mem = '512MB'`), but Docker gives containers only **64 MB** of `/dev/shm` by default.
+- Fix: add `shm_size: 1g` to the postgres service in `docker-compose.yml` and recreate the container. Or run `SET max_parallel_maintenance_workers = 0;` to build with one process in private memory.
+- Lesson learned: a container with no `volumes:` loses its data when it's recreated. Postgres now uses a `pgdata` volume.
+- Git Bash turns `/dev/shm` into a Windows path. Use `//dev/shm` in `docker exec` commands.
 
 ## 9. Reading PDFs + chunking
 

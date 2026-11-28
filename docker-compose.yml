@@ -6,12 +6,15 @@ services:
   
   postgres:
     image: pgvector/pgvector:pg16
+    shm_size: 1g
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
       POSTGRES_DB: ailab
     ports:
       - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
   
   opensearch:
     image: opensearchproject/opensearch:3
@@ -22,3 +25,7 @@ services:
       - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
     ports:
       - "9200:9200"
+    
+# and at the bottom of the file:
+volumes:
+  pgdata:
