@@ -6,8 +6,10 @@ from chunk_demo import read_pdf, chunk_text
 
 PG_DSN = "postgresql://app:app@localhost:5432/ailab"
 
+
 def to_pg_vector(numbers) -> str:
     return "[" + ",".join(str(float(x)) for x in numbers) + "]"
+
 
 async def main(path: str):
     model = TextEmbedding()
@@ -41,10 +43,17 @@ async def main(path: str):
             """INSERT INTO doc_chunks (source, page, chunk_index, content, embedding)
                VALUES ($1, $2, $3, $4, $5::vector)
                ON CONFLICT (source, page, chunk_index) DO NOTHING""",
-            path, r["page"], r["chunk_index"], r["content"], to_pg_vector(vec),
+            path,
+            r["page"],
+            r["chunk_index"],
+            r["content"],
+            to_pg_vector(vec),
         )
-    count = await conn.fetchval("SELECT count(*) FROM doc_chunks WHERE source = $1", path)
+    count = await conn.fetchval(
+        "SELECT count(*) FROM doc_chunks WHERE source = $1", path
+    )
     print(f"{path}: {count} chunks stored")
     await conn.close()
+
 
 asyncio.run(main(sys.argv[1]))

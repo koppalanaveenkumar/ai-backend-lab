@@ -684,6 +684,77 @@ Tokens are what the model actually limits, so they're more exact. Characters are
 4. Try `model.query_embed([q])` for the question and `model.passage_embed(chunks)` for the chunks. Does the ranking change?
 5. Set `TOP_K = 5` (the Phase 2 checkpoint asks for the 5 best chunks).
 
+### Deep dive: chunking strategies
+
+Code: [chunk_compare.py](../chunk_compare.py). It compares fixed-size chunks with by-section chunks on my resume, scored with test questions.
+
+**1. Why chunking matters**
+
+- Bad chunking is the **#1 reason RAG gives bad answers**.
+- The model reads only about 512 tokens, and mixed topics get diluted (the smoothie problem).
+
+**2. The 5 strategies**
+
+| Strategy | How it works | Best for |
+|----------|--------------|----------|
+| Fixed size | Cut every N characters (+ overlap) | Quick start, plain text |
+| Sentence-based | Pack whole sentences up to N characters | Articles, emails |
+| Recursive | Paragraphs → sentences → words (biggest break first) | General default |
+| Structure-aware | Split by headings, sections, job entries | Resumes, manuals, policies, docs |
+| Semantic | Split where the meaning changes | Long text with no structure (advanced) |
+
+**3. Clean the text first 🧹**
+
+- Remove page headers and footers that repeat on every page.
+- Remove odd PDF symbols (icon characters that show up as empty boxes).
+- Fix broken hyphens: "customer- verification" → "customer verification".
+- Squash extra spaces.
+
+**4. Contextual header 🏷️**
+
+- Add the section or company name at the start of each chunk:
+  `"Respo Financial Capital: Developed Node.js…"`
+- This matters most for the pieces of a long section that had to be split.
+- Like a label on a lunch box.
+
+**5. Tables 📊**
+Keep each row together with its column names: `"Plan: Pro | Price: ₹999 | Users: 5"`.
+
+**6. Small-to-big (parent–child) 🔍**
+Search with small chunks (precise), then send the bigger section they came from to the chat model (more context).
+
+**7. Common chunking bugs (I found these)**
+
+| Bug | Fix |
+|-----|-----|
+| A heading on its own as a chunk | Merge it into the next section |
+| A word cut in half at the overlap ("ssues") | Start the overlap at a space |
+| Split pieces lose their label | Add a contextual header |
+| A section that's too long (1,499 chars) | Split it further, e.g. by bullet points |
+
+**8. Measure with test questions**
+
+- **Top-1:** is the #1 result the right chunk?
+- **Hit@3:** is the right chunk in the top 3?
+- Compare strategies with numbers, not guesses.
+
+**9. ⚠️ A score can lie**
+
+- Fixed size scored 4/4, but its chunks were mixed (half Anukta, half Respo).
+- A test like "the phrase is inside the chunk" rewards big, messy chunks.
+- ✅ **Always read the actual results, not just the score table.**
+- Better tests: check **which section** came back, and allow several valid answers.
+
+**10. My result**
+
+| | Fixed size | By section |
+|--|-----------|------------|
+| Test score | 4/4 (inflated) | 3/4 |
+| Precision | ❌ mixed | ✅ clean |
+| Avg chunk size | 778 chars | 551 chars (fewer tokens) |
+
+→ **By section is better for RAG**, even though its test score was lower.
+
 ## 10. Hybrid search (OpenSearch)
 
 Code: [os_ingest.py](../os_ingest.py) (create the index and pipeline, then chunk, embed and store) and [os_search.py](../os_search.py) (keyword vs semantic vs hybrid, side by side).

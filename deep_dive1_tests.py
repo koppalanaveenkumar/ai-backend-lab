@@ -3,8 +3,10 @@ from fastembed import TextEmbedding
 
 model = TextEmbedding()
 
+
 def cosine(a, b):
     return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+
 
 def compare(text1: str, text2: str, label: str):
     v1, v2 = list(model.embed([text1, text2]))
@@ -12,6 +14,7 @@ def compare(text1: str, text2: str, label: str):
     print(f"\n[{label}]  score = {score:.2f}")
     print(f"   A: {text1[:60]}")
     print(f"   B: {text2[:60]}{'...' if len(text2) > 60 else ''}")
+
 
 # Test 1: word order
 compare("dog bites man", "man bites dog", "Word order")

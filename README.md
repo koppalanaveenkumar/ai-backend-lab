@@ -60,6 +60,7 @@ curl.exe -X POST http://localhost:8000/chat -H "Content-Type: application/json" 
 | `search_docs.py` | 9 | Asks questions about the ingested PDF and prints the best chunks with their page numbers. Run `ingest_pdf.py` first. | `python search_docs.py` |
 | `os_ingest.py` | 10 | Creates the OpenSearch `doc_chunks` index (text field for BM25 + vector field) and the `hybrid-pipeline` (min-max, 0.3 keyword / 0.7 semantic), then chunks, embeds and stores a PDF. | `python os_ingest.py my.pdf` |
 | `os_search.py` | 10 | Asks questions and prints keyword, semantic and hybrid results side by side. Run `os_ingest.py` first. | `python os_search.py` |
+| `hybrid_compare.py` | 10 | Compares keyword, semantic, min-max hybrid and reciprocal-rank fusion results. Run `os_ingest.py` first. | `python hybrid_compare.py` |
 
 Re-running `ingest_pdf.py` on the same file keeps the old chunks (`ON CONFLICT DO NOTHING`). After you change the chunk settings, delete the old rows first: `DELETE FROM doc_chunks WHERE source = 'my.pdf';`
 
