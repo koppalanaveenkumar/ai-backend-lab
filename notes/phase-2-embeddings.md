@@ -886,11 +886,11 @@ What each result teaches:
 | Its hybrid score is exactly **0.700** | 0.3 × 0 (keyword found nothing) + 0.7 × 1.0 (top semantic hit) = 0.700. You can check the maths by hand. |
 | "education": both agree, so **1.000** | Top in both lists → 0.3 × 1 + 0.7 × 1 = 1.0. When both searches agree, you can trust the result more. |
 | BM25 "education" = **0.932**, but "FastAPI" only **0.438** | BM25 rewards **rare** words (IDF). "education" is in one chunk, so it's a strong signal. "FastAPI" is in many chunks, so each match is weak and the scores are almost tied. |
-| Semantic scores are close together (0.738, 0.722, 0.720), but hybrid spreads them out (1.0 vs 0.33 vs 0.29) | Min-max **stretches** small differences. After normalisation, the top hit is *always* 1.0, even when every result is poor. |
+| Semantic scores are close together (0.738, 0.722, 0.720), but hybrid spreads them out (1.0 vs 0.33 vs 0.29) | Min-max **stretches** small differences. After normalisation, the top hit in **each list** is 1.0, even when every result is poor. |
 
 ### Gotchas
 
-- **Hybrid scores are relative, not absolute.** The best hit is always 1.0, so you can't use a cut-off like lesson 8's `MIN_SIMILARITY = 0.6` on them. For "no good answer", check the raw vector score, or use a reranker (lesson 12).
+- **Hybrid scores are relative, not absolute.** Each list's best hit becomes 1.0 before mixing, so you can't use a cut-off like lesson 8's `MIN_SIMILARITY = 0.6` on them. For "no good answer", check the raw vector score, or use a reranker (lesson 12).
 - **An OpenSearch vector score is not the cosine.** For `cosinesimil`, score = (1 + cosine) / 2. My 0.738 means cosine ≈ 0.48, close to lesson 9's 0.50 from pgvector for the same question. Same model, same answer, different scale.
 - **`os_ingest.py` deletes the whole index on every run.** Ingesting a second PDF wipes the first one. Production: create the index only if it's missing, then delete that document's old chunks before re-inserting them (the same rule as lesson 9).
 - **`_refresh`.** New documents only become searchable after a refresh (about once a second by default). Without the refresh, `_count` straight after indexing can show 0.
@@ -917,7 +917,7 @@ What each result teaches:
 - **Semantic search** = అర్థాన్ని వెతుకుతుంది, కానీ exact names, IDs లో weak.
 - **Hybrid** = రెండూ run చేసి, scores ని కలుపుతుంది. ఒకటి fail అయినా రెండోది కాపాడుతుంది.
 - రెండు scores వేరు వేరు scales లో ఉంటాయి. అందుకే ముందు **min-max** తో 0–1 కి మారుస్తాం, తర్వాత **0.3 / 0.7 weights** తో కలుపుతాం.
-- Hybrid score **relative** మాత్రమే. Top result ఎప్పుడూ 1.0 వస్తుంది, కాబట్టి దానితో threshold పెట్టలేం.
+- Hybrid score **relative** మాత్రమే. ప్రతి list లో top result 1.0 అవుతుంది, కాబట్టి దానితో threshold పెట్టలేం.
 - BM25 **అరుదైన words** కి ఎక్కువ score ఇస్తుంది (IDF).
 
 ### Interview questions with short answers
@@ -941,7 +941,7 @@ Another way to merge: use each result's **rank**, not its score. score = Σ 1 / 
 Not by guessing: run an eval with real questions (lesson 16) and pick the mix with the best accuracy. Keyword-heavy data (codes, IDs) needs more keyword weight.
 
 **Can you put a relevance threshold on hybrid scores?**
-Not safely. Min-max makes the top hit 1.0 even when nothing is relevant. Use the raw vector score, a reranker's score, or let the LLM say "I don't know".
+Not safely. Min-max makes each list's top hit 1.0 even when nothing is relevant. Use the raw vector score, a reranker's score, or let the LLM say "I don't know".
 
 **`text` vs `keyword` field?**
 `text` is split into words for full-text search. `keyword` is stored whole for exact matches, filters, sorting and aggregations.
@@ -953,3 +953,71 @@ Not safely. Min-max makes the top hit 1.0 even when nothing is relevant. Use the
 3. Change `"technique": "min_max"` to `"z_score"` and see whether the hybrid order changes.
 4. Ingest a second PDF and check whether the resume chunks are still there (`_count`). Then change `os_ingest.py` to create the index only if `GET /doc_chunks` returns 404.
 5. Set `TOP_K = 5` to meet the Phase 2 checkpoint (the 5 best chunks with page numbers).
+
+### Deep dive: hybrid search
+
+Code: [hybrid_compare.py](../hybrid_compare.py). It shows keyword ranks, semantic ranks, min-max and RRF (mine and OpenSearch's) side by side.
+
+**1. BM25 = smart keyword search**
+
+| Ingredient | Simple meaning |
+|------------|----------------|
+| Rare words ⭐ | Rare words like "Respo" count a lot. Common words like "the" count almost nothing. |
+| Word frequency | More mentions give a higher score, but only up to a limit (**saturation**). |
+| Document length | A short, focused chunk beats a long one with the same word. |
+
+→ BM25 rewards **rare words, mentioned a few times, in focused text**.
+
+**2. Analyzer = how text becomes search tokens**
+
+| Word | `standard` | `english` |
+|------|------------|-----------|
+| Refunds | refunds | refund |
+| are | are | _(removed: stop word)_ |
+| Processed | processed | process |
+| migrating | migrating | migrat |
+
+- `standard` lowercases the text and splits it into words.
+- `english` does the same, then removes **stop words** and applies **stemming** (cuts each word to its root).
+
+**3. Why the analyzer matters**
+
+- With `standard`, "refund" does **not** match "refunds" ❌
+- With `english`, both become `refund`, so they match ✅
+- Use the `english` analyzer for English documents.
+
+**4. Combining method 1: min-max + weights**
+
+Normalise both score lists to 0–1, then take a weighted average (e.g. 30% keyword + 70% semantic).
+
+- ✅ Fine control over the balance
+- ❌ You must tune the weights, and outliers can distort the scale
+- ❌ Scores are relative to each query (the top result is often 1.000), so a fixed threshold won't work on them
+
+**5. Combining method 2: RRF (Reciprocal Rank Fusion) 🏆**
+
+- It ignores scores and uses only **rank** (position).
+- Each list gives a document `1 / (60 + rank)` points, and the points are added up.
+- Example: #2 in keyword and #1 in semantic → 1/62 + 1/61 = **0.0325**
+- It rewards documents that rank well in **both** lists.
+- `k = 60` is the default. A bigger k makes rank matter less; a smaller k gives more power to the top ranks.
+- RRF scores are tiny (about 0.03), which is normal.
+
+**6. Min-max vs RRF**
+
+| | Min-max + weights | RRF |
+|--|-------------------|-----|
+| Uses | Scores | Ranks |
+| Tuning | Needs weights | Almost none |
+| Outliers | Can distort results | Not affected |
+| Use when | You've tested and want control | You're starting out, or score scales are unpredictable |
+
+**7. Choosing weights**
+
+- **Test, don't guess.** Write 20+ questions and try several weight settings.
+- Names, codes and IDs ("BigQuery", "A101") → give **keyword** more weight.
+- Natural questions ("how do I get my money back?") → give **semantic** more weight.
+
+**8. Simple rule**
+
+Exact words → keyword · Meaning → semantic · Real users ask both → **hybrid** 🎯

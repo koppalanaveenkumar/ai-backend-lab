@@ -4,6 +4,9 @@
 # Personal documents used for testing (contain private details)
 *.pdf
 
+# Generated pictures (contain document text)
+viz/
+
 # Python
 .venv/
 __pycache__/
