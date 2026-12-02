@@ -12,3 +12,9 @@ fastembed
 numpy
 
 pypdf
+
+boto3
+python-multipart
+streamlit
+
+pyjwt

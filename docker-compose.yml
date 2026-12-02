@@ -3,7 +3,7 @@ services:
     image: redis:7
     ports:
       - "6379:6379"
-  
+
   postgres:
     image: pgvector/pgvector:pg16
     shm_size: 1g
@@ -15,7 +15,11 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-  
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "app", "-d", "ailab"]
+      interval: 5s
+      retries: 10
+
   opensearch:
     image: opensearchproject/opensearch:3
     environment:
@@ -25,7 +29,68 @@ services:
       - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
     ports:
       - "9200:9200"
-    
+
+  sqs:
+    image: softwaremill/elasticmq-native
+    ports:
+      - "9324:9324" # SQS API
+      - "9325:9325" # web UI to see queues
+
+  api:
+    build: .
+    image: rag-app:latest
+    env_file: .env # GROQ_API_KEY lives here
+    environment:
+      DATABASE_URL: postgresql://app:app@postgres:5432/ailab # 'postgres', not localhost!
+      SQS_ENDPOINT: http://sqs:9324
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+    ports: ["8000:8000"]
+    volumes: ["uploads:/app/uploads"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      sqs: { condition: service_started }
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')",
+        ]
+      interval: 10s
+      retries: 5
+
+  worker:
+    build: .
+    image: rag-app:latest
+    command: ["python", "worker.py"] # same image, different job
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://app:app@postgres:5432/ailab
+      SQS_ENDPOINT: http://sqs:9324
+    volumes: ["uploads:/app/uploads"] # same volume, so it sees the API's PDFs
+    depends_on:
+      postgres: { condition: service_healthy }
+      sqs: { condition: service_started }
+
+  ui:
+    build: .
+    image: rag-app:latest
+    command:
+      [
+        "streamlit",
+        "run",
+        "ui.py",
+        "--server.address=0.0.0.0",
+        "--server.port=8501",
+      ]
+    environment:
+      API_URL: http://api:8000 # container to container
+    ports: ["8501:8501"]
+    depends_on:
+      api: { condition: service_healthy }
+
 # and at the bottom of the file:
 volumes:
   pgdata:
+  uploads:
