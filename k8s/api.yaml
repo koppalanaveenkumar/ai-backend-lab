@@ -1,0 +1,50 @@
+# ---------- PART 1: Deployment ("keep 2 API pods running") ----------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 2 # desired state: ALWAYS 2 copies running
+  selector:
+    matchLabels: { app: api } # "the pods I manage are the ones labelled app=api"
+  template: # the blueprint for each pod
+    metadata:
+      labels: { app: api } # stick the label app=api on every pod (must match the selector)
+    spec:
+      securityContext: { fsGroup: 1000 } # lets our non-root user (uid 1000) write to the shared disk
+      containers:
+        - name: api
+          image: rag-app:latest # the image we built in Part A
+          imagePullPolicy: IfNotPresent # use the local image; don't try to download it
+          ports: [{ containerPort: 8000 }] # the app listens on 8000 inside the pod
+          envFrom: # load env vars from...
+            - configMapRef: { name: rag-config } # ...the ConfigMap (settings)
+            - secretRef: { name: rag-secrets } # ...the Secret (keys, passwords)
+          volumeMounts:
+            - name: uploads
+              mountPath: /app/uploads # the shared disk appears at this folder
+          resources:
+            requests: { cpu: "100m", memory: "300Mi" } # minimum reserved (100m = 0.1 CPU)
+            limits: { cpu: "1", memory: "1Gi" } # maximum allowed; over the memory limit → killed
+          readinessProbe: # "is it ready for traffic?" (fails → no traffic, NOT restarted)
+            httpGet: { path: /ready, port: 8000 }
+            initialDelaySeconds: 10 # wait 10 s before the first check (models loading)
+            periodSeconds: 5 # then check every 5 s
+          livenessProbe: # "is it alive?" (fails → container RESTARTED)
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+      volumes:
+        - name: uploads # connect the name used above...
+          persistentVolumeClaim: { claimName: uploads } # ...to the disk from config.yaml
+---
+# ---------- PART 2: Service (a stable address for the 2 pods) ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: api # other pods can now call http://api:8000
+spec:
+  selector: { app: api } # send traffic to pods labelled app=api (both of them, load-balanced)
+  ports:
+    - port: 8000 # the Service's port
+      targetPort: 8000 # the pod's port

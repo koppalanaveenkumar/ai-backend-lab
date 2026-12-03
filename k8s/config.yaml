@@ -1,0 +1,20 @@
+# ---------- PART 1: ConfigMap (non-secret settings) ----------
+apiVersion: v1 # which version of the Kubernetes API this object uses
+kind: ConfigMap # the type of object: "a bag of normal settings"
+metadata:
+  name: rag-config # its name; other files refer to it by this name
+data: # the settings (they all become env vars in the pod)
+  SQS_ENDPOINT: "http://host.docker.internal:9324" # SQS runs in Docker Compose on your laptop
+  MODEL_CACHE: "/models" # where the image keeps the models
+  API_URL: "http://api:8000" # how the UI finds the API (the Service name)
+--- # "---" separates two objects in one file
+# ---------- PART 2: PersistentVolumeClaim (a shared disk) ----------
+apiVersion: v1
+kind: PersistentVolumeClaim # "please give me some disk space"
+metadata:
+  name: uploads
+spec:
+  accessModes: ["ReadWriteOnce"] # can be read and written (by pods on one node; we only have one)
+  resources:
+    requests:
+      storage: 1Gi # 1 GB is plenty for PDFs

@@ -1,0 +1,30 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 1 # 1 worker for now (we'll scale it in the tests)
+  selector:
+    matchLabels: { app: worker }
+  template:
+    metadata:
+      labels: { app: worker }
+    spec:
+      securityContext: { fsGroup: 1000 }
+      containers:
+        - name: worker
+          image: rag-app:latest # the SAME image as the API...
+          imagePullPolicy: IfNotPresent
+          command: ["python", "worker.py"] # ...but a different command (a different job)
+          envFrom:
+            - configMapRef: { name: rag-config }
+            - secretRef: { name: rag-secrets }
+          volumeMounts:
+            - name: uploads
+              mountPath: /app/uploads # the same shared disk, so it can read the API's PDFs
+          resources:
+            requests: { cpu: "100m", memory: "300Mi" }
+            limits: { cpu: "1", memory: "1Gi" }
+      volumes:
+        - name: uploads
+          persistentVolumeClaim: { claimName: uploads }

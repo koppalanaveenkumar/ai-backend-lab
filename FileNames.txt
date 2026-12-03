@@ -1,3 +1,30 @@
 Phase 3 Rag
 11. rag_app.py
 12. rerank_compare.py
+
+-- Users
+CREATE TABLE IF NOT EXISTS users (
+    id    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email TEXT UNIQUE NOT NULL,
+    name  TEXT NOT NULL,
+    role  TEXT NOT NULL            -- 'member' or 'admin'
+);
+INSERT INTO users (email, name, role) VALUES
+  ('naveen@example.com', 'Naveen', 'member'),
+  ('hima@example.com',   'Hima',   'member'),
+  ('admin@example.com',  'Admin',  'admin')
+ON CONFLICT (email) DO NOTHING;
+
+-- Every document gets an owner and a visibility
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS owner_id UUID REFERENCES users(id);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private';
+
+-- Every chunk knows which document it belongs to
+ALTER TABLE doc_chunks ADD COLUMN IF NOT EXISTS document_id UUID REFERENCES documents(id) ON DELETE CASCADE;
+
+-- Two users may upload files with the same name, so drop the old (source, page, chunk) rule
+ALTER TABLE doc_chunks DROP CONSTRAINT IF EXISTS doc_chunks_source_page_chunk_index_key;
+
+-- Old data has no owner, so clean it out (you'll re-upload through the app)
+DELETE FROM doc_chunks WHERE document_id IS NULL;
+DELETE FROM documents WHERE owner_id IS NULL;

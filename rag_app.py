@@ -1,4 +1,4 @@
-import time
+import time, re
 from contextlib import asynccontextmanager
 
 import asyncio
@@ -25,10 +25,12 @@ load_dotenv()
 PG_DSN = "postgresql://app:app@localhost:5432/ailab"
 MODEL = "openai/gpt-oss-20b"
 TOP_K = 4
-MIN_SIMILARITY = 0.45  # tuned for your resume in Lesson 9
-NOT_FOUND = "I couldn't find that in the documents."
 TOP_CANDIDATES = 10
-MIN_RERANK_SCORE = 0.0
+MIN_SIMILARITY = 0.35
+MIN_RERANK_SCORE = -10.5
+
+NOT_FOUND = "I couldn't find that in the documents."
+
 UPLOAD_DIR = Path("uploads")  # in production: S3
 
 SYSTEM_PROMPT = f"""You answer questions about documents.
@@ -41,7 +43,7 @@ Rules:
 - Keep answers short and clear."""
 
 embedder = TextEmbedding(
-    embedder=TextEmbedding(cache_dir=MODEL_CACHE)
+    cache_dir=MODEL_CACHE
 )  # SAME embedding model used when the chunks were stored
 reranker = TextCrossEncoder(
     model_name="Xenova/ms-marco-MiniLM-L-6-v2", cache_dir=MODEL_CACHE
@@ -188,6 +190,9 @@ async def ask(req: AskRequest, user: dict = Depends(get_current_user)):
         ],
     )
 
+    answer = response.choices[0].message.content or ""
+    answer = re.sub(r"【(\d+)】", r"[\1]", answer)  # enforce [1] format in code
+
     sources = [
         Source(
             id=i,
@@ -199,7 +204,7 @@ async def ask(req: AskRequest, user: dict = Depends(get_current_user)):
         for i, (s, r) in enumerate(results, start=1)
     ]
     return AskResponse(
-        answer=response.choices[0].message.content or "",
+        answer=answer,
         sources=sources,
         input_tokens=response.usage.prompt_tokens,
         output_tokens=response.usage.completion_tokens,
