@@ -1,0 +1,57 @@
+[
+    {
+        "id": "edu",
+        "question": "What is his education?",
+        "should_answer": true,
+        "expect": "Rayalaseema"
+    },
+    {
+        "id": "edu_paraphrase",
+        "question": "Which university did he study at?",
+        "should_answer": true,
+        "expect": "Rayalaseema"
+    },
+    {
+        "id": "digitalocean",
+        "question": "Has he worked with DigitalOcean?",
+        "should_answer": true,
+        "expect": "DigitalOcean"
+    },
+    {
+        "id": "respo",
+        "question": "Which company did he work at in 2022?",
+        "should_answer": true,
+        "expect": "Respo"
+    },
+    {
+        "id": "summary",
+        "question": "Summarize his professional background.",
+        "should_answer": true,
+        "expect": "backend"
+    },
+    {
+        "id": "java",
+        "question": "Does he know Java?",
+        "should_answer": false
+    },
+    {
+        "id": "salary",
+        "question": "What is his expected salary?",
+        "should_answer": false
+    },
+    {
+        "id": "france",
+        "question": "What is the capital of France?",
+        "should_answer": false
+    },
+    {
+        "id": "summary_judge",
+        "question": "Summarize his professional background.",
+        "reference": "A senior backend and cloud-native engineer with 5+ years of experience building backend services and cloud infrastructure."
+    },
+    {
+        "id": "role_judge",
+        "question": "What kind of engineer is he?",
+        "reference": "A senior backend and cloud-native engineer."
+    }
+]

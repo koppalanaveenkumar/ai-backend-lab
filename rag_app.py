@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from sqs_queue import sqs, get_queue_url
 from auth import create_token, get_current_user
-from config import DATABASE_URL, MODEL_CACHE
+from config import DATABASE_URL, MODEL_CACHE, MIN_SIMILARITY, MIN_RERANK_SCORE
 
 load_dotenv()
 
@@ -26,8 +26,7 @@ PG_DSN = "postgresql://app:app@localhost:5432/ailab"
 MODEL = "openai/gpt-oss-20b"
 TOP_K = 4
 TOP_CANDIDATES = 10
-MIN_SIMILARITY = 0.35
-MIN_RERANK_SCORE = -10.5
+
 
 NOT_FOUND = "I couldn't find that in the documents."
 
@@ -147,6 +146,7 @@ class Source(BaseModel):
     page: int
     similarity: float
     rerank_score: float
+    content: str
 
 
 class AskResponse(BaseModel):
@@ -200,6 +200,7 @@ async def ask(req: AskRequest, user: dict = Depends(get_current_user)):
             page=r["page"],
             similarity=round(r["similarity"], 3),
             rerank_score=round(s, 2),
+            content=r["content"],
         )
         for i, (s, r) in enumerate(results, start=1)
     ]

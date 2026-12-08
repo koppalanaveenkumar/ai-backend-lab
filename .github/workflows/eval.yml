@@ -1,0 +1,54 @@
+name: RAG eval
+
+on:
+  pull_request: # every PR
+  push:
+    branches: [main] # every push to main
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest # a fresh Linux machine
+    timeout-minutes: 30
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Create .env from the GitHub secret
+        run: echo "GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}" > .env
+
+      - name: Start the stack (only what the eval needs)
+        run: docker compose up -d --build postgres sqs api worker
+
+      - name: Wait until the API is ready
+        run: |
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8000/ready && exit 0
+            sleep 5
+          done
+          echo "API never became ready"; exit 1
+
+      - name: Set up Python for the eval scripts
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install eval dependencies
+        run: pip install httpx groq python-dotenv
+
+      - name: Load the test document
+        run: python evals/seed.py
+
+      - name: Run the eval # exit 1 → red ❌
+        run: python evals/run_eval.py ci
+
+      - name: Save eval results
+        if: always() # even when the eval failed
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: evals/results/
+
+      - name: Show container logs if something failed
+        if: failure()
+        run: docker compose logs api worker
