@@ -22,3 +22,6 @@ models/
 uploads/
 models/
 evals/results/
+
+*.pdf
+!evals/fixtures/resume.pdf
