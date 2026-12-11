@@ -53,5 +53,29 @@
         "id": "role_judge",
         "question": "What kind of engineer is he?",
         "reference": "A senior backend and cloud-native engineer."
-    }
+    },
+    {
+        "id": "vague_college",
+        "question": "college?",
+        "should_answer": true,
+        "expect": "Rayalaseema"
+    },
+    {
+        "id": "vague_study",
+        "question": "where did he study",
+        "should_answer": true,
+        "expect": "Rayalaseema"
+    },
+    {
+        "id": "vague_cloud",
+        "question": "cloud stuff he used",
+        "should_answer": true,
+        "expect": "DigitalOcean"
+    },
+    {
+        "id": "vague_2022",
+        "question": "what did he do in 2022",
+        "should_answer": true,
+        "expect": "Respo"
+    },
 ]

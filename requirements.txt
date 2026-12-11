@@ -18,3 +18,11 @@ python-multipart
 streamlit
 
 pyjwt
+
+reportlab
+pdfplumber
+pillow
+
+
+langfuse
+langgraph
