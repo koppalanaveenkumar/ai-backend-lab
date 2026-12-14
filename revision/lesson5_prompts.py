@@ -87,7 +87,6 @@ def classify(system_prompt, ticket, use_tags):
         },
         temperature=0,
         reasoning_effort="low",
-        
         max_tokens=1000,
     )
     return Ticket.model_validate_json(r.choices[0].message.content)
