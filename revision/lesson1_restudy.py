@@ -70,3 +70,37 @@ fake = [
 #     # history.append({"role": "assistant", "content": reply})  # ← save its answer too
 #     print("Bot: ", reply)
 #     print(f"    [messages in history]: {len(history)}")
+
+"""
+.
+
+📒 Lesson 1 Notes (restudy): Messages, roles and memory
+
+1. Stateless
+
+The model remembers nothing between calls; each call is a fresh start
+🎬 Ghajini: forgets everything, so he reads his notes before every conversation
+"Memory" = your code saving the conversation and resending it every call
+
+2. The messages list
+
+Role	Who	Purpose
+system	The developer	Rules, behaviour, format, product identity; sent first
+user	The person	Questions
+assistant	The model's past replies	Sent back so it knows what it already said
+🎭 A play script: the model reads the script so far and writes the next assistant line
+
+3. Underneath
+
+The messages are joined into one text with hidden role markers → prefill → decode → only the new line comes back
+That's why "My name is Naveen." costs ~77 tokens (markers + system header)
+
+Interview-ready answers
+Stateless: "The model remembers nothing between calls. Chat apps keep the conversation on the server, in my case Redis with a 24-hour expiry trimmed to 20 messages, and resend the full history with each request."
+
+Roles: "System holds the developer's rules and goes first, user is the person's message, and assistant is the model's own earlier replies, which we send back so it knows what it said. When I left those out, it invented what it had said and contradicted itself."
+
+Server-owned history: "The model trusts whatever history it's given. I gave it a fake history and it confidently said my name was Rahul and I love cricket. So the server must own the history; the client sends only the new message."
+
+Cost: "Every call resends the whole history, so each message costs more; my input tokens went from 89 to 152 in four turns. I trim or summarise older messages."
+"""
