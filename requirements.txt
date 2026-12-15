@@ -8,7 +8,7 @@ httpx
 python-dotenv
 
 # embeddings
-fastembed
+fastembed>=0.10
 numpy
 
 pypdf
