@@ -14,7 +14,7 @@ client = Groq()
 MODEL = "openai/gpt-oss-20b"
 SYSTEM = "You are a friendly assistant. Reply in one or two sentences."
 
-MAX_MESSAGES = 100  # keep only the last 6 messages (3 user + 3 assistant)
+MAX_MESSAGES = 6  # keep only the last 6 messages (3 user + 3 assistant)
 TTL_SECONDS = 3600  # forget a conversation 1 hour after its last message
 PRICE_IN, PRICE_OUT, USD_TO_INR = 0.17, 0.36, 85
 
