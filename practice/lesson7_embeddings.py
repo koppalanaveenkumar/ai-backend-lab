@@ -65,3 +65,13 @@ top_indices = scores.argsort()[::-1][:3]
 
 for index in top_indices:
     print(f"Score: {scores[index]:.4f} |" f"Document: {documents[index]}")
+
+
+import numpy as np
+from sklearn.metrics.pairwise import cosine_similarity
+
+a = np.array([1, 0])
+b = np.array([0.8, 0.6])
+
+print(np.dot(a, b))
+print(cosine_similarity([a], [b])[0][0])
