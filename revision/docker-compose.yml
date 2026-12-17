@@ -1,0 +1,23 @@
+name: ai-revision # separate project name, so it never mixes with the main project
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17 # Postgres 17 with pgvector already installed
+    container_name: revision-postgres
+    environment:
+      POSTGRES_USER: revision
+      POSTGRES_PASSWORD: revision
+      POSTGRES_DB: revision
+    ports:
+      - "5432:5432" # your PC port 5433 -> container port 5432
+    volumes:
+      - revision_pgdata:/var/lib/postgresql/data # data survives restarts
+
+  redis:
+    image: redis:7-alpine
+    container_name: revision-redis
+    ports:
+      - "6379:6379" # your PC port 6380 -> container port 6379
+
+volumes:
+  revision_pgdata:
