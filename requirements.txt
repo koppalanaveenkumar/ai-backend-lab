@@ -26,3 +26,8 @@ pillow
 
 langfuse
 langgraph
+
+pgvector
+psycopg[binary]
+
+sentence-transformers
