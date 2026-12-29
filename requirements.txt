@@ -12,6 +12,7 @@ fastembed>=0.10
 numpy
 
 pypdf
+fpdf2
 
 boto3
 python-multipart
@@ -31,3 +32,7 @@ pgvector
 psycopg[binary]
 
 sentence-transformers
+
+langchain-text-splitters
+langchain-core
+langchain-huggingface

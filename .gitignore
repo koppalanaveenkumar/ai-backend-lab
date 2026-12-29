@@ -25,3 +25,6 @@ evals/results/
 
 *.pdf
 !evals/fixtures/resume.pdf
+
+CUAD_v1
+CUAD_v1.zip

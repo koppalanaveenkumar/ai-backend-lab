@@ -157,6 +157,53 @@ def exp_d():
     score_method("WHOLE DOC", whole_doc(DOC), False)
 
 
+# ---------- E: break it ----------
+def show_best(question, chunks):
+    chunk_vecs = embed(chunks)
+    question_vec = embed([question])[0]
+    scores = chunk_vecs @ question_vec
+    best = int(np.argmax(scores))
+    print("Score:", round(float(scores[best]), 3), "| Best chunk:", chunks[best])
+
+
+def exp_e():
+    print("TEST 1: chunk with missing context")
+    question = "How long is the warranty for a laptop?"
+    print("Question:", question)
+    without_title = [
+        "It is valid for 1 year from the purchase date.",
+        "It is valid for 15 days from the purchase date.",
+    ]
+    with_title = [
+        "Laptop warranty: It is valid for 1 year from the purchase date.",
+        "Gold membership cancellation: It is valid for 15 days from the purchase date.",
+    ]
+    show_best(question, without_title)
+    show_best(question, with_title)
+    print()
+
+    print("TEST 2: answer is in two different paragraphs")
+    question = "What is the time limit for a refund and for an exchange?"
+    print("Question:", question)
+    chunks = paragraph_chunks(DOC, 300)
+    chunk_vecs = embed(chunks)
+    question_vec = embed([question])[0]
+    scores = chunk_vecs @ question_vec
+    order = np.argsort(scores)[::-1]  # positions, highest score first
+    for top_k in [1, 2, 3]:
+        text = ""
+        for position in order[:top_k]:
+            text = text + chunks[position]
+        print(
+            "top_k:",
+            top_k,
+            "| refund found:",
+            "within 7 days of delivery" in text,
+            "| exchange found:",
+            "within 10 days" in text,
+        )
+
+
 if __name__ == "__main__":
     mode = sys.argv[1]
     if mode == "A":
@@ -167,3 +214,5 @@ if __name__ == "__main__":
         exp_c()
     elif mode == "D":
         exp_d()
+    elif mode == "E":
+        exp_e()
