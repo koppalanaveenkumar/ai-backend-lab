@@ -19,5 +19,14 @@ services:
     ports:
       - "6379:6379" # your PC port 6380 -> container port 6379
 
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: revision-qdrant
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
 volumes:
   revision_pgdata:
+  qdrant_data:
