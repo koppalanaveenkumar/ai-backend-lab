@@ -3,7 +3,8 @@ from pgvector.psycopg import register_vector
 from sentence_transformers import CrossEncoder, SentenceTransformer
 
 model = SentenceTransformer("all-MiniLM-L6-v2")
-reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L6-v2")
+# reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L6-v2")
+reranker = CrossEncoder("BAAI/bge-reranker-v2-m3")
 
 conn = psycopg.connect(
     "postgresql://revision:revision@localhost:5432/revision", autocommit=True
