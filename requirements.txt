@@ -36,3 +36,6 @@ sentence-transformers
 langchain-text-splitters
 langchain-core
 langchain-huggingface
+
+
+cohere
