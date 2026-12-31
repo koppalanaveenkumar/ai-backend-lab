@@ -53,3 +53,9 @@ while True:
             sys.exit("Crashed before delete!")
         sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=message["ReceiptHandle"])
         print("Done, slip deleted")
+
+"""
+I crashed my worker after saving but before deleting the message. 
+The message came back, the second run processed it again, and the count stayed at three. 
+So no work was lost and nothing was duplicated.
+"""

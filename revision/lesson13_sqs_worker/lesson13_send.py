@@ -1,3 +1,4 @@
+# File ని save చేసి, number మాత్రమే queue లో పెడుతుంది. Production లో files folder బదులు S3.
 import json
 from pathlib import Path
 import boto3
@@ -18,6 +19,6 @@ Path("files").mkdir(exist_ok=True)
 Path("files/42.txt").write_text(
     "Refunds are issued within 7 days.\nSupport is open from 9 AM to 9 PM.\nKeep the original box."
 )
-
+# Waiter
 sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps({"document_id": 42}))
 print("Status: processing")
